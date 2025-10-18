@@ -6,188 +6,165 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use App\Models\Perhitungan;
-use PDF; // Atau bisa juga: use Barryvdh\DomPDF\Facade\Pdf;
-// Kita tidak perlu model Alternatif di sini karena kita akan membuatnya melalui relasi
-// use App\Models\Alternatif; 
+use App\Models\Alternatif;
+use PDF;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Auth;
+use Throwable;
 
 class PerhitunganController extends Controller
 {
     /**
      * Menampilkan halaman untuk menginput data perhitungan.
-     * Halaman ini hanya akan menampilkan daftar perhitungan yang belum diisi (is_completed = false).
-     *
-     * @return \Illuminate\View\View
      */
     public function inputList()
     {
-        // 1. Ambil data perhitungan yang BELUM SELESAI diisi.
-        // 2. Gunakan `with('kriteria')` (Eager Loading) agar lebih efisien dan
-        //    data kriteria tersedia di view untuk membuat modal input.
         $perhitungans = Perhitungan::with('kriteria')
                                   ->where('is_completed', false)
                                   ->latest()
                                   ->get();
-
-        // 3. Kirim data ke view 'user.perhitungan.input'
         return view('user.perhitungan.input', compact('perhitungans'));
     }
 
-    
     /**
-     * 
-     *
-     * @param  \Illuminate\Http\Request  $request
-     * @param  int  $id ID dari Perhitungan yang sedang diisi
-     * @return \Illuminate\Http\RedirectResponse
+     * Menyimpan data alternatif, nilai kriteria, menjalankan MFEP, 
+     * dan menentukan status kelulusan sesuai semua aturan yang diminta.
      */
+    public function store(Request $request, $id)
+    {
+        $request->validate([
+            'alternatifs' => 'required|array|min:1',
+            'alternatifs.*.nama' => 'required|string|max:255',
+            'alternatifs.*.nilai' => 'required|array',
+            'alternatifs.*.nilai.*' => 'required|numeric|min:0|max:100',
+        ]);
 
-    
-        /**
-         * Menyimpan data alternatif, nilai kriteria, menjalankan MFEP, 
-         * dan menentukan status kelulusan.
-         */
-        public function store(Request $request, $id)
-        {
-            // dd('Data Alternatif DITERIMA dari Form:', $request->alternatifs, 'Jumlah diterima:', is_array($request->alternatifs) ? count($request->alternatifs) : 'Bukan array');
-
-            $request->validate([
-                'alternatifs' => 'required|array|min:1',
-                'alternatifs.*.nama' => 'required|string|max:255',
-                'alternatifs.*.nilai' => 'required|array',
-                'alternatifs.*.nilai.*' => 'required|numeric',
-            ]);
-    
-            $perhitungan = Perhitungan::findOrFail($id);
-    
+        DB::beginTransaction();
+        try {
+            $perhitungan = Perhitungan::with('kriteria')->findOrFail($id);
             if ($perhitungan->is_completed) {
+                DB::rollBack();
                 return redirect()->back()->with('error', 'Perhitungan ini sudah terisi.');
             }
-    
-            // Simpan data input awal
-            DB::transaction(function () use ($request, $perhitungan) {
-                foreach ($request->alternatifs as $dataAlternatif) {
-                    $alternatif = $perhitungan->alternatif()->create([
-                        'nama' => $dataAlternatif['nama'],
-                        'user_id' => auth()->id(),
-                    ]);
-    
-                    $dataUntukPivot = [];
-                    foreach ($dataAlternatif['nilai'] as $kriteriaId => $nilaiValue) {
-                        $dataUntukPivot[$kriteriaId] = ['nilai' => $nilaiValue];
+
+            $inputAlternatifs = $request->alternatifs;
+            $kriteriaList = $perhitungan->kriteria;
+            
+            if ($kriteriaList->isEmpty()) {
+                throw new \Exception("Perhitungan ini tidak memiliki kriteria. Harap tambahkan dari panel Admin.");
+            }
+            $kriteriaIds = $kriteriaList->pluck('id')->all();
+
+            // ATURAN 1: FILTER PASSING GRADE
+            $lolosFilter = []; $gugur = [];
+            foreach ($inputAlternatifs as $altId => $dataAlternatif) {
+                $isGugur = false;
+                if (empty($dataAlternatif['nilai'])) { $isGugur = true; } else {
+                    foreach ($kriteriaList as $kriteria) {
+                        if (!isset($dataAlternatif['nilai'][$kriteria->id]) || $dataAlternatif['nilai'][$kriteria->id] < $kriteria->passing_grade) {
+                            $isGugur = true; break;
+                        }
                     }
+                }
+                if ($isGugur) { $gugur[$altId] = $dataAlternatif; } else { $lolosFilter[$altId] = $dataAlternatif; }
+            }
+            
+            // PROSES MFEP & PERANKINGAN UNTUK YANG TIDAK GUGUR
+            $hasilMfep = [];
+            $totalBobot = $kriteriaList->sum('bobot');
+            if (count($lolosFilter) > 0 && $totalBobot > 0) {
+                foreach ($lolosFilter as $altId => $dataAlternatif) {
+                    $nilaiTotal = 0;
+                    foreach ($kriteriaList as $kriteria) {
+                        $nilaiTotal += ($dataAlternatif['nilai'][$kriteria->id] ?? 0) * ($kriteria->bobot / $totalBobot);
+                    }
+                    $hasilMfep[] = [ 'id' => $altId, 'nama' => $dataAlternatif['nama'], 'nilai_akhir' => round($nilaiTotal, 4) ];
+                }
+                usort($hasilMfep, fn($a, $b) => $b['nilai_akhir'] <=> $a['nilai_akhir']);
+            }
+
+            // ATURAN 2, 3, 4: PENENTUAN KELULUSAN, KUOTA & TIE-BREAKING
+            $idLulusFinal = [];
+            $kuota = $perhitungan->kuota;
+            if (count($hasilMfep) > 0) {
+                $indeksBatas = min(count($hasilMfep) - 1, $kuota - 1);
+                $nilaiBatas = $hasilMfep[$indeksBatas]['nilai_akhir'];
+                $lulusOtomatis = array_filter($hasilMfep, fn($s) => $s['nilai_akhir'] > $nilaiBatas);
+                $diGarisBatas = array_filter($hasilMfep, fn($s) => $s['nilai_akhir'] == $nilaiBatas);
+                $idLulusFinal = array_column($lulusOtomatis, 'id');
+                $sisaKuota = $kuota - count($idLulusFinal);
+
+                if (count($diGarisBatas) > 0 && $sisaKuota > 0) {
+                    if (count($diGarisBatas) <= $sisaKuota) {
+                        $idLulusFinal = array_merge($idLulusFinal, array_column($diGarisBatas, 'id'));
+                    } else {
+                        $kriteriaPrioritas = $kriteriaList->sortByDesc('bobot')->first();
+                        if ($kriteriaPrioritas) {
+                            usort($diGarisBatas, function ($a, $b) use ($inputAlternatifs, $kriteriaPrioritas) {
+                                $nilaiA = $inputAlternatifs[$a['id']]['nilai'][$kriteriaPrioritas->id] ?? 0;
+                                $nilaiB = $inputAlternatifs[$b['id']]['nilai'][$kriteriaPrioritas->id] ?? 0;
+                                return $nilaiB <=> $nilaiA;
+                            });
+                            $indeksBatasPrioritas = min(count($diGarisBatas) - 1, $sisaKuota - 1);
+                            $nilaiBatasPrioritas = $inputAlternatifs[$diGarisBatas[$indeksBatasPrioritas]['id']]['nilai'][$kriteriaPrioritas->id] ?? 0;
+                            foreach($diGarisBatas as $santri) {
+                                if (($inputAlternatifs[$santri['id']]['nilai'][$kriteriaPrioritas->id] ?? 0) >= $nilaiBatasPrioritas) {
+                                    $idLulusFinal[] = $santri['id'];
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            
+            // PROSES PENYIMPANAN KE DATABASE
+            $perhitungan->alternatif()->delete();
+
+            foreach ($inputAlternatifs as $altId => $dataAlternatif) {
+                $status = isset($gugur[$altId]) ? 'Gugur' : (in_array($altId, $idLulusFinal) ? 'Lolos' : 'Tidak Lolos');
+
+                $alternatif = $perhitungan->alternatif()->create([
+                    'nama' => $dataAlternatif['nama'],
+                    'user_id' => Auth::id(),
+                    'status_kelulusan' => $status,
+                ]);
+
+                $dataUntukPivot = [];
+                foreach ($kriteriaIds as $kriteriaId) {
+                    if (isset($dataAlternatif['nilai'][$kriteriaId])) {
+                        $dataUntukPivot[$kriteriaId] = ['nilai' => $dataAlternatif['nilai'][$kriteriaId]];
+                    }
+                }
+                if (!empty($dataUntukPivot)) {
                     $alternatif->kriteria()->attach($dataUntukPivot);
                 }
-                $perhitungan->update(['is_completed' => true, 'filled_by_user_id' => auth()->id()]);
-            });
-    
-            // --- PROSES MFEP DAN PENENTUAN KELULUSAN ---
-            // Ambil kembali data perhitungan yang sudah lengkap dengan alternatif & kriteria
-            $perhitunganLengkap = Perhitungan::with(['kriteria', 'alternatif.kriteria'])->find($perhitungan->id);
-            
-            $hasilMfep = [];
-            
-            // Pastikan ada kriteria dan total bobotnya tidak nol untuk menghindari pembagian dengan nol
-            if ($perhitunganLengkap->kriteria->isNotEmpty()) {
-                $totalBobotKriteria = $perhitunganLengkap->kriteria->sum('bobot');
-    
-                if ($perhitunganLengkap->alternatif->isNotEmpty() && $totalBobotKriteria > 0) {
-                    foreach ($perhitunganLengkap->alternatif as $alternatif) {
-                        $nilaiTotalAlternatif = 0;
-                        foreach ($perhitunganLengkap->kriteria as $kriteria) {
-                            $bobotNormalisasi = $kriteria->bobot / $totalBobotKriteria;
-                            // Ambil nilai pivot, jika tidak ada kriteria tersebut untuk alternatif, anggap nilainya 0
-                            $nilaiPivot = $alternatif->kriteria->find($kriteria->id);
-                            $nilaiSij = $nilaiPivot ? $nilaiPivot->pivot->nilai : 0;
-                            
-                            $nilaiTotalAlternatif += ($bobotNormalisasi * $nilaiSij);
-                        }
-                        $hasilMfep[] = [
-                            'alternatif_obj' => $alternatif, 
-                            'nilai_total' => $nilaiTotalAlternatif,
-                        ];
-                    }
-    
-                    // Urutkan hasil MFEP dari nilai terbesar
-                    usort($hasilMfep, function ($a, $b) {
-                        return $b['nilai_total'] <=> $a['nilai_total'];
-                    });
-    
-                    // Tentukan status kelulusan berdasarkan kuota
-                    $kuota = $perhitunganLengkap->kuota;
-                    foreach ($hasilMfep as $index => $hasil) {
-                        $alternatifToUpdate = $hasil['alternatif_obj'];
-                        if ($index < $kuota) {
-                            $alternatifToUpdate->status_kelulusan = 'Lolos';
-                        } else {
-                            $alternatifToUpdate->status_kelulusan = 'Tidak Lolos';
-                        }
-                        $alternatifToUpdate->save();
-                    }
-                }
             }
-            // --- AKHIR PROSES MFEP ---
-    
-            return redirect()->route('user.perhitungan.input') 
-                         ->with('success', 'Data untuk perhitungan "' . $perhitunganLengkap->nama . '" berhasil disimpan dan diproses. Hasilnya dapat dilihat di halaman "Lihat Perhitungan".');
-        }
-    
-        private function getPerhitunganDetails($id)
-    {
-        // Pastikan hanya perhitungan yang sudah ada yang diambil
-        $perhitungan = Perhitungan::with(['kriteria', 'alternatif.kriteria', 'filler'])->find($id);
+            
+            $perhitungan->update(['is_completed' => true, 'filled_by_user_id' => Auth::id()]);
 
-        if (!$perhitungan || !$perhitungan->is_completed) {
-            return null; 
-        }
+            DB::commit();
+
+            return redirect()->route('user.perhitungan.index')
+                             ->with('success', 'Perhitungan "' . $perhitungan->nama . '" berhasil disimpan dan diproses.');
         
-        $hasilAkhirMfep = []; 
-        $matriksEvaluasiFaktor = [];
-
-        if ($perhitungan->alternatif->isNotEmpty() && $perhitungan->kriteria->isNotEmpty()) {
-            $totalBobotKriteria = $perhitungan->kriteria->sum('bobot');
-
-            if ($totalBobotKriteria > 0) {
-                foreach ($perhitungan->alternatif as $alternatif) {
-                    $nilaiTotalAlternatif = 0;
-                    foreach ($perhitungan->kriteria as $kriteria) {
-                        $bobotNormalisasi = $kriteria->bobot / $totalBobotKriteria;
-                        $nilaiPivot = $alternatif->kriteria->find($kriteria->id);
-                        $nilaiSij = $nilaiPivot ? $nilaiPivot->pivot->nilai : 0;
-                        
-                        $matriksEvaluasiFaktor[$alternatif->id][$kriteria->id] = $bobotNormalisasi * $nilaiSij;
-                        $nilaiTotalAlternatif += ($bobotNormalisasi * $nilaiSij);
-                    }
-                    $hasilAkhirMfep[] = [
-                        'id' => $alternatif->id,
-                        'nama' => $alternatif->nama,
-                        'nilai_total' => $nilaiTotalAlternatif,
-                        'status_kelulusan' => $alternatif->status_kelulusan,
-                    ];
-                }
-
-                usort($hasilAkhirMfep, function ($a, $b) {
-                    return $b['nilai_total'] <=> $a['nilai_total'];
-                });
-            }
+        } catch (Throwable $th) {
+            DB::rollBack();
+            return redirect()->back()->withInput()->with('error', 'Terjadi error: ' . $th->getMessage() . ' pada file ' . basename($th->getFile()) . ' di baris ' . $th->getLine());
         }
-        
-        return [
-            'perhitungan' => $perhitungan,
-            'matriksTernormalisasi' => $matriksEvaluasiFaktor,
-            'hasilAkhir' => $hasilAkhirMfep
-        ];
     }
 
+    /**
+     * Menampilkan daftar perhitungan yang sudah selesai diisi.
+     */
     public function index()
     {
         $perhitungans = Perhitungan::where('is_completed', true)
-                                    ->with('filler')
+                                  ->with('filler')
                                   ->latest()
                                   ->get();
         
         $detailsPerhitungan = [];
         foreach ($perhitungans as $p) {
-            // Memanggil method private untuk mendapatkan detail dan hasil kalkulasi
             $detailsPerhitungan[$p->id] = $this->getPerhitunganDetails($p->id);
         }
         
@@ -196,32 +173,100 @@ class PerhitunganController extends Controller
             'detailsPerhitungan' => $detailsPerhitungan 
         ]);
     }
+    
+    /**
+     * Method private untuk mengambil detail dan hasil kalkulasi untuk ditampilkan.
+     */
+    private function getPerhitunganDetails($id)
+    {
+        $perhitungan = Perhitungan::with(['kriteria', 'alternatif.kriteria', 'filler'])->find($id);
 
+        if (!$perhitungan || !$perhitungan->is_completed) {
+            return null; 
+        }
+
+        $hasilLolos = [];
+        $hasilTidakLolos = [];
+        $hasilGugur = [];
+        $matriksEvaluasiFaktor = [];
+        $totalBobotKriteria = $perhitungan->kriteria->sum('bobot');
+
+        foreach ($perhitungan->alternatif as $alternatif) {
+            $nilaiMentah = $alternatif->kriteria->pluck('pivot.nilai', 'id')->all();
+            
+            // PASTIKAN 'status_kelulusan' SELALU DISERTAKAN
+            $dataSantri = [
+                'id' => $alternatif->id,
+                'nama' => $alternatif->nama,
+                'status_kelulusan' => $alternatif->status_kelulusan,
+                'nilai_mentah' => $nilaiMentah,
+            ];
+
+            if ($alternatif->status_kelulusan == 'Gugur') {
+                $hasilGugur[] = $dataSantri;
+                continue;
+            }
+            
+            $nilaiTotal = 0;
+            if ($totalBobotKriteria > 0) {
+                foreach ($perhitungan->kriteria as $kriteria) {
+                    $bobotNormalisasi = $kriteria->bobot / $totalBobotKriteria;
+                    $nilaiSij = $nilaiMentah[$kriteria->id] ?? 0;
+                    $matriksEvaluasiFaktor[$alternatif->id][$kriteria->id] = $nilaiSij * $bobotNormalisasi;
+                    $nilaiTotal += $matriksEvaluasiFaktor[$alternatif->id][$kriteria->id];
+                }
+            }
+            $dataSantri['nilai_total'] = $nilaiTotal;
+
+            if ($alternatif->status_kelulusan == 'Lolos') {
+                $hasilLolos[] = $dataSantri;
+            } else {
+                $hasilTidakLolos[] = $dataSantri;
+            }
+        }
+
+        usort($hasilLolos, fn($a, $b) => $b['nilai_total'] <=> $a['nilai_total']);
+        usort($hasilTidakLolos, fn($a, $b) => $b['nilai_total'] <=> $a['nilai_total']);
+        
+        return [
+            'perhitungan' => $perhitungan,
+            'matriksTernormalisasi' => $matriksEvaluasiFaktor,
+            'hasil' => [
+                'lolos' => $hasilLolos,
+                'tidakLolos' => $hasilTidakLolos,
+                'gugur' => $hasilGugur,
+            ]
+        ];
+    }
     
-    // ... (method lain seperti inputList, store, index, getPerhitunganDetails) ...
-    
+    /**
+     * PERBAIKI METHOD INI agar sama dengan versi Admin
+     */
     public function cetakPdf($id)
     {
-        // Ambil data detail perhitungan seperti sebelumnya
-        // getPerhitunganDetails() sudah mengembalikan $hasilAkhir yang diurutkan berdasarkan SKOR
         $data = $this->getPerhitunganDetails($id);
     
         if (!$data || !$data['perhitungan']) {
-            abort(404, 'Perhitungan belum selesai atau tidak ditemukan untuk dicetak.');
+            abort(404, 'Perhitungan belum selesai atau tidak ditemukan.');
         }
     
-        // Sekarang kita urutkan $hasilAkhir berdasarkan NAMA secara alfabetis untuk PDF ini
-        $hasilAkhirSortedByName = collect($data['hasilAkhir'])->sortBy('nama')->values()->all();
+        $perhitungan = $data['perhitungan'];
+        $kriteriaList = $perhitungan->kriteria->sortBy('id');
+
+        $lolos = $data['hasil']['lolos'];
+        $tidakLolos = $data['hasil']['tidakLolos'];
+        $gugur = $data['hasil']['gugur'];
+        $santriRanked = array_merge($lolos, $tidakLolos);
+        $semuaSantri = array_merge($santriRanked, $gugur);
     
-        // Siapkan data untuk dikirim ke view PDF
         $pdfData = [
-            'perhitungan' => $data['perhitungan'],
-            'hasilAkhirSortedByName' => $hasilAkhirSortedByName, // Kirim data yang sudah diurutkan berdasarkan nama
-            // Kita tidak memerlukan $matriksTernormalisasi untuk PDF versi ini
+            'perhitungan' => $perhitungan,
+            'kriteriaList' => $kriteriaList,
+            'semuaSantri' => $semuaSantri,
+            'tanggalSurat' => Carbon::now()->setTimezone('Asia/Jakarta')->locale('id_ID')->isoFormat('D MMMM YYYY'),
         ];
     
         $pdf = PDF::loadView('user.perhitungan.pdf_template', $pdfData);
-        
         $namaFile = 'SK-Hasil-Seleksi-' . \Illuminate\Support\Str::slug($data['perhitungan']->nama) . '.pdf';
         return $pdf->stream($namaFile);
     }

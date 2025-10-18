@@ -1,5 +1,7 @@
 @extends('layouts.admin')
 
+@section('title', 'Perhitungan | Admin')
+
 @section('content')
 <div class="container-fluid">
     <div class="d-flex justify-content-between align-items-center mb-3">
@@ -19,12 +21,6 @@
     @if (session('error'))
         <div class="alert alert-danger alert-dismissible fade show" role="alert">
             {{ session('error') }}
-            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-        </div>
-    @endif
-    @if (session('info'))
-        <div class="alert alert-info alert-dismissible fade show" role="alert">
-            {{ session('info') }}
             <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
         </div>
     @endif
@@ -50,7 +46,7 @@
                             <th class="text-center">Kuota</th>
                             <th class="text-center">Status</th>
                             <th>Diisi Oleh</th>
-                            <th>Waktu Diisi User</th>
+                            <th>Waktu Diisi</th>
                             <th width="26%" class="text-center">Aksi</th>
                         </tr>
                     </thead>
@@ -107,6 +103,7 @@
         </div>
     </div>
 
+    {{-- MODAL TAMBAH PERHITUNGAN --}}
     <div class="modal fade" id="modalTambahPerhitungan" tabindex="-1" aria-labelledby="modalTambahPerhitunganLabel" aria-hidden="true">
         <div class="modal-dialog modal-lg">
             <form method="POST" action="{{ route('admin.perhitungan.store') }}">
@@ -131,27 +128,31 @@
                         </div>
                         <hr>
                         <h6>Kriteria <span class="text-danger">*</span></h6>
-                        <div id="kriteriaContainerTambahAdmin"> {{-- ID UNIK untuk kontainer di modal Tambah --}}
-                            {{-- Baris kriteria pertama sebagai default --}}
-                            <div class="row mb-2 kriteria-row">
+                        <div id="kriteriaContainerTambahAdmin">
+                            <div class="row mb-2 kriteria-row align-items-center">
+                                <div class="col-auto">
+                                    <span class="kriteria-number fw-bold"></span>
+                                </div>
                                 <div class="col">
                                     <input type="text" name="kriteria[0][nama]" class="form-control form-control-sm" placeholder="Nama Kriteria" required>
                                 </div>
-                                <div class="col">
-                                    <input type="number" name="kriteria[0][bobot]" class="form-control form-control-sm" placeholder="Bobot (1-10)" required min="1" max="10">
+                                <div class="col-md-2">
+                                    <input type="number" name="kriteria[0][bobot]" class="form-control form-control-sm" placeholder="Bobot" required min="1" max="10">
+                                </div>
+                                <div class="col-md-3">
+                                    <input type="number" name="kriteria[0][passing_grade]" class="form-control form-control-sm" placeholder="Passing Grade (0-100)" required min="0" max="100">
                                 </div>
                                 <div class="col-auto">
                                     <button type="button" class="btn btn-sm btn-danger" 
-                                            onclick="hapusBarisKriteria(this, true, 'kriteriaContainerTambahAdmin')" 
+                                            onclick="hapusBarisKriteria(this, true)" 
                                             disabled title="Minimal harus ada satu kriteria">×</button>
                                 </div>
                             </div>
                         </div>
-                        {{-- Tombol ini akan ditargetkan oleh JavaScript di DOMContentLoaded --}}
                         <button type="button" class="btn btn-sm btn-outline-secondary mt-2" id="tombolTambahKriteriaDiModalTambah">
                             <i class="bi bi-plus-circle"></i> Tambah Kriteria
                         </button>
-                        <div class="form-text">Minimal satu kriteria wajib diisi.</div>
+                        <div class="form-text">Passing grade wajib diisi (0-100). Masukkan 0 jika tidak ada nilai minimum spesifik.</div>
                     </div>
                     <div class="modal-footer">
                         <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Batal</button>
@@ -166,6 +167,7 @@
     {{-- Loop untuk Modal Edit, Hapus, dan Lihat Hasil per baris data --}}
     @foreach($perhitungans as $perhitungan)
         
+        {{-- Modal Edit --}}
         <div class="modal fade" id="editModal{{ $perhitungan->id }}" tabindex="-1" aria-labelledby="editModalLabel{{ $perhitungan->id }}" aria-hidden="true">
             <div class="modal-dialog modal-lg">
                 <form action="{{ route('admin.perhitungan.update', $perhitungan->id) }}" method="POST">
@@ -173,70 +175,50 @@
                     @method('PUT')
                     <div class="modal-content">
                         <div class="modal-header">
-                            <h5 class="modal-title" id="editModalLabel{{ $perhitungan->id }}">
-                                @if($perhitungan->is_completed)
-                                    Kelola Kriteria untuk: {{ $perhitungan->nama }}
-                                @else
-                                    Edit Perhitungan: {{ $perhitungan->nama }}
-                                @endif
-                            </h5>
+                            <h5 class="modal-title" id="editModalLabel{{ $perhitungan->id }}">Edit Perhitungan: {{ $perhitungan->nama }}</h5>
                             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                         </div>
                         <div class="modal-body">
-                            {{-- Input Nama, Deskripsi, Kuota --}}
                             <div class="mb-3">
                                 <label class="form-label">Nama Perhitungan</label>
-                                <input type="text" name="nama" class="form-control" value="{{ old('nama', $perhitungan->nama) }}" required {{ $perhitungan->is_completed ? 'readonly' : '' }}>
+                                <input type="text" name="nama" class="form-control" value="{{ old('nama', $perhitungan->nama) }}" required>
                             </div>
                             <div class="mb-3">
                                 <label class="form-label">Deskripsi</label>
-                                <textarea name="deskripsi" class="form-control" rows="3" required {{ $perhitungan->is_completed ? 'readonly' : '' }}>{{ old('deskripsi', $perhitungan->deskripsi) }}</textarea>
+                                <textarea name="deskripsi" class="form-control" rows="3" required>{{ old('deskripsi', $perhitungan->deskripsi) }}</textarea>
                             </div>
                             <div class="mb-3">
                                 <label class="form-label">Jumlah Kuota</label>
-                                <input type="number" name="kuota" class="form-control" value="{{ old('kuota', $perhitungan->kuota) }}" min="1" required {{ $perhitungan->is_completed ? 'readonly' : '' }}>
+                                <input type="number" name="kuota" class="form-control" value="{{ old('kuota', $perhitungan->kuota) }}" min="1" required>
                             </div>
                             <hr>
-                            <h6>
-                                @if($perhitungan->is_completed)
-                                    Hapus Kriteria (Perhitungan sudah terisi)
-                                @else
-                                    Edit Kriteria
-                                @endif
-                            </h6>
-                            <div id="kriteriaContainerEdit{{ $perhitungan->id }}"> {{-- ID Kontainer Kriteria dinamis --}}
-                                @if($perhitungan->kriteria->isEmpty() && $perhitungan->is_completed)
-                                  <p class="text-muted">Tidak ada kriteria untuk dihapus.</p>
-                                @endif
+                            <h6>Edit Kriteria</h6>
+                            <div id="kriteriaContainerEdit{{ $perhitungan->id }}">
                                 @foreach($perhitungan->kriteria as $kriteria_item_edit)
-                                <div class="row mb-2 align-items-center kriteria-row">
+                                <div class="row mb-2 kriteria-row align-items-center">
+                                    <div class="col-auto">
+                                        <span class="kriteria-number fw-bold"></span>
+                                    </div>
                                     <input type="hidden" name="kriterias[{{ $kriteria_item_edit->id }}][id]" value="{{ $kriteria_item_edit->id }}">
                                     <div class="col">
-                                        <input type="text" name="kriterias[{{ $kriteria_item_edit->id }}][nama]" 
-                                               value="{{ old('kriterias.'.$kriteria_item_edit->id.'.nama', $kriteria_item_edit->nama) }}" 
-                                               class="form-control form-control-sm" placeholder="Nama Kriteria" required 
-                                               {{ $perhitungan->is_completed ? 'readonly' : '' }}>
+                                        <input type="text" name="kriterias[{{ $kriteria_item_edit->id }}][nama]" value="{{ old('kriterias.'.$kriteria_item_edit->id.'.nama', $kriteria_item_edit->nama) }}" class="form-control form-control-sm" placeholder="Nama Kriteria" required>
                                     </div>
-                                    <div class="col">
-                                        <input type="number" name="kriterias[{{ $kriteria_item_edit->id }}][bobot]" 
-                                               value="{{ old('kriterias.'.$kriteria_item_edit->id.'.bobot', $kriteria_item_edit->bobot) }}" 
-                                               min="1" max="10" class="form-control form-control-sm" placeholder="Bobot" required 
-                                               {{ $perhitungan->is_completed ? 'readonly' : '' }}>
+                                    <div class="col-md-2">
+                                        <input type="number" name="kriterias[{{ $kriteria_item_edit->id }}][bobot]" value="{{ old('kriterias.'.$kriteria_item_edit->id.'.bobot', $kriteria_item_edit->bobot) }}" min="1" max="10" class="form-control form-control-sm" placeholder="Bobot" required>
+                                    </div>
+                                    <div class="col-md-3">
+                                        <input type="number" name="kriterias[{{ $kriteria_item_edit->id }}][passing_grade]" value="{{ old('kriterias.'.$kriteria_item_edit->id.'.passing_grade', $kriteria_item_edit->passing_grade) }}" min="0" max="100" class="form-control form-control-sm" placeholder="Passing Grade (0-100)" required>
                                     </div>
                                     <div class="col-auto">
-                                        <button type="button" class="btn btn-sm btn-danger" 
-                                                onclick="hapusBarisKriteria(this, false, null, {{ $kriteria_item_edit->id }})">×</button>
+                                        <button type="button" class="btn btn-sm btn-danger" onclick="hapusBarisKriteria(this, false, {{ $kriteria_item_edit->id }})">×</button>
                                     </div>
                                 </div>
                                 @endforeach
                             </div>
                             
-                            @if(!$perhitungan->is_completed)
-                              <button type="button" class="btn btn-sm btn-outline-secondary mt-2" 
-                                      onclick="tambahBarisKriteria('kriteriaContainerEdit{{ $perhitungan->id }}', false)">
-                                  <i class="bi bi-plus-circle"></i> Tambah Kriteria Baru
-                              </button>
-                            @endif
+                            <button type="button" class="btn btn-sm btn-outline-secondary mt-2" onclick="tambahBarisKriteria('kriteriaContainerEdit{{ $perhitungan->id }}', false)">
+                                <i class="bi bi-plus-circle"></i> Tambah Kriteria Baru
+                            </button>
                         </div>
                         <div class="modal-footer">
                             <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Batal</button>
@@ -247,6 +229,7 @@
             </div>
         </div>
 
+        {{-- Modal Hapus --}}
         <div class="modal fade" id="deleteModal{{ $perhitungan->id }}" tabindex="-1" aria-labelledby="deleteModalLabel{{ $perhitungan->id }}" aria-hidden="true">
              <div class="modal-dialog">
                 <form action="{{ route('admin.perhitungan.destroy', $perhitungan->id) }}" method="POST">
@@ -256,7 +239,7 @@
                         <div class="modal-header"><h5 class="modal-title" id="deleteModalLabel{{ $perhitungan->id }}">Konfirmasi Hapus</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
                         <div class="modal-body">
                             <p>Yakin hapus perhitungan <strong>{{ $perhitungan->nama }}</strong>?</p>
-                            @if($perhitungan->is_completed)<p class="text-danger fw-bold"><i class="bi bi-exclamation-triangle-fill"></i> PERHATIAN: Sudah terisi user!</p>@endif
+                            @if($perhitungan->is_completed)<p class="text-danger fw-bold"><i class="bi bi-exclamation-triangle-fill"></i> PERHATIAN: Perhitungan ini sudah terisi oleh panitia!</p>@endif
                         </div>
                         <div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Batal</button><button type="submit" class="btn btn-danger">Ya, Hapus</button></div>
                     </div>
@@ -270,23 +253,19 @@
                 <div class="modal-dialog modal-xl modal-dialog-scrollable">
                     <div class="modal-content">
                         <div class="modal-header">
-                            <h5 class="modal-title" id="modalLihatHasilAdminLabel{{ $perhitungan->id }}">Detail Hasil Perhitungan (Admin): {{ $perhitungan->nama }}</h5>
+                            <h5 class="modal-title" id="modalLihatHasilAdminLabel{{ $perhitungan->id }}">Hasil Perhitungan {{ $perhitungan->nama }}</h5>
                             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                         </div>
                         <div class="modal-body">
                             @php
-                                $detailDataAdmin = $detailsPerhitunganAdmin[$perhitungan->id] ?? null;
+                                $hasilData = $detailsPerhitunganAdmin[$perhitungan->id] ?? null;
                             @endphp
 
-                            @if($detailDataAdmin && $detailDataAdmin['perhitungan'])
-                                @include('admin.perhitungan._show_hasil_content', [
-                                    'perhitungan_modal_admin' => $detailDataAdmin['perhitungan'],
-                                    'matriks_modal_admin' => $detailDataAdmin['matriksTernormalisasi'],
-                                    'hasil_modal_admin' => $detailDataAdmin['hasilAkhir']
-                                ])
+                            @if($hasilData)
+                                @include('admin.perhitungan._show_hasil_content', ['hasilData' => $hasilData])
                             @else
                                 <div class="alert alert-warning text-center">
-                                    Perhitungan ini belum diisi oleh user atau data detail tidak dapat dimuat.
+                                    Data detail tidak dapat dimuat.
                                 </div>
                             @endif
                         </div>
@@ -306,88 +285,79 @@
 
 @push('scripts')
 <script>
-    console.log("DEBUG: Skrip admin/perhitungan.blade.php dimuat.");
+    function renumberKriteriaRows(containerId) {
+        const container = document.getElementById(containerId);
+        if (!container) return;
 
-    /**
-     * Fungsi untuk memeriksa dan mengatur status tombol hapus pada baris kriteria pertama
-     * di kontainer kriteria modal tambah.
-     */
+        const rows = container.querySelectorAll('.kriteria-row');
+        rows.forEach((row, index) => {
+            const numberElement = row.querySelector('.kriteria-number');
+            if (numberElement) {
+                numberElement.textContent = `${index + 1}.`;
+            }
+        });
+    }
+
     function checkMinKriteriaPadaModalTambah() {
         const containerTambah = document.getElementById('kriteriaContainerTambahAdmin');
         if (!containerTambah) return;
-
         const semuaBarisKriteria = containerTambah.querySelectorAll('.kriteria-row');
-        if (semuaBarisKriteria.length === 1) {
-            const tombolHapusPertama = semuaBarisKriteria[0].querySelector('.btn-danger');
-            if (tombolHapusPertama) {
-                tombolHapusPertama.disabled = true;
-                tombolHapusPertama.title = "Minimal harus ada satu kriteria";
-            }
-        } else {
-            semuaBarisKriteria.forEach(baris => {
-                const tombolHapus = baris.querySelector('.btn-danger');
-                if (tombolHapus) {
-                    tombolHapus.disabled = false;
-                    tombolHapus.title = "";
-                }
-            });
+        const tombolHapusPertama = semuaBarisKriteria[0]?.querySelector('.btn-danger');
+        if (tombolHapusPertama) {
+            tombolHapusPertama.disabled = (semuaBarisKriteria.length === 1);
+            tombolHapusPertama.title = (semuaBarisKriteria.length === 1) ? "Minimal harus ada satu kriteria" : "";
         }
     }
 
-    /**
-     * Fungsi generik untuk menambah baris input kriteria.
-     * @param {string} containerId - ID dari div kontainer tempat baris baru akan ditambahkan.
-     * @param {boolean} isUntukModalTambah - True jika dipanggil dari modal Tambah (mempengaruhi nama input).
-     */
     function tambahBarisKriteria(containerId, isUntukModalTambah) {
         const container = document.getElementById(containerId);
-        if (!container) {
-            console.error("Kesalahan JS: Kontainer kriteria dengan ID '" + containerId + "' tidak ditemukan.");
-            return;
-        }
-
-        const uniqueIndex = 'new_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
-        let namaInputNamaKriteria, namaInputBobotKriteria;
-
+        if (!container) return;
+        
+        const uniqueIndex = 'new-' + Date.now();
+        let namaInputNama, namaInputBobot, namaInputPassingGrade;
+        
         if (isUntukModalTambah) {
-            namaInputNamaKriteria = `kriteria[${uniqueIndex}][nama]`;
-            namaInputBobotKriteria = `kriteria[${uniqueIndex}][bobot]`;
-        } else { // Untuk Modal Edit (kriteria baru)
-            namaInputNamaKriteria = `kriterias_new[${uniqueIndex}][nama]`;
-            namaInputBobotKriteria = `kriterias_new[${uniqueIndex}][bobot]`;
+            namaInputNama = `kriteria[${uniqueIndex}][nama]`;
+            namaInputBobot = `kriteria[${uniqueIndex}][bobot]`;
+            namaInputPassingGrade = `kriteria[${uniqueIndex}][passing_grade]`;
+        } else {
+            namaInputNama = `kriterias_new[${uniqueIndex}][nama]`;
+            namaInputBobot = `kriterias_new[${uniqueIndex}][bobot]`;
+            namaInputPassingGrade = `kriterias_new[${uniqueIndex}][passing_grade]`;
         }
-
+        
         const barisBaru = document.createElement('div');
-        barisBaru.classList.add('row', 'mb-2', 'kriteria-row');
+        barisBaru.classList.add('row', 'mb-2', 'kriteria-row', 'align-items-center');
         barisBaru.innerHTML = `
-            <div class="col">
-                <input type="text" name="${namaInputNamaKriteria}" class="form-control form-control-sm" placeholder="Nama Kriteria" required>
+            <div class="col-auto">
+                <span class="kriteria-number fw-bold"></span>
             </div>
             <div class="col">
-                <input type="number" name="${namaInputBobotKriteria}" class="form-control form-control-sm" placeholder="Bobot (1-10)" required min="1" max="10">
+                <input type="text" name="${namaInputNama}" class="form-control form-control-sm" placeholder="Nama Kriteria" required>
+            </div>
+            <div class="col-md-2">
+                <input type="number" name="${namaInputBobot}" class="form-control form-control-sm" placeholder="Bobot" required min="1" max="10">
+            </div>
+            <div class="col-md-3">
+                <input type="number" name="${namaInputPassingGrade}" class="form-control form-control-sm" placeholder="Passing Grade (0-100)" required min="0" max="100">
             </div>
             <div class="col-auto">
-                <button type="button" class="btn btn-sm btn-danger" onclick="hapusBarisKriteria(this, ${isUntukModalTambah}, '${containerId}')">×</button>
+                <button type="button" class="btn btn-sm btn-danger" onclick="hapusBarisKriteria(this, ${isUntukModalTambah})">×</button>
             </div>
         `;
         container.appendChild(barisBaru);
 
+        renumberKriteriaRows(containerId);
         if (isUntukModalTambah) {
-            checkMinKriteriaPadaModalTambah(); 
+            checkMinKriteriaPadaModalTambah();
         }
     }
 
-    /**
-     * Fungsi untuk menghapus baris kriteria.
-     * Jika ini kriteria yang sudah ada (dari modal edit), ia juga akan membuat input hidden.
-     * @param {HTMLButtonElement} tombol - Tombol hapus yang diklik.
-     * @param {boolean} apakahDariModalTambah - Untuk mengecek ulang kondisi minimal kriteria di modal tambah.
-     * @param {string|null} idKontainerModalTambah - ID kontainer jika dari modal tambah.
-     * @param {number|null} idKriteriaDb - ID kriteria dari database (jika menghapus kriteria yang sudah ada).
-     */
-    function hapusBarisKriteria(tombol, apakahDariModalTambah = false, idKontainerModalTambah = null, idKriteriaDb = null) {
+    function hapusBarisKriteria(tombol, apakahDariModalTambah = false, idKriteriaDb = null) {
         const form = tombol.closest('form');
-        if (idKriteriaDb && form) { // Ini adalah kriteria lama dari modal edit yang memiliki ID DB
+        const container = tombol.closest('[id^="kriteriaContainer"]');
+
+        if (idKriteriaDb && form) { 
             let inputHapus = form.querySelector(`input[name="hapus_kriteria[]"][value="${idKriteriaDb}"]`);
             if (!inputHapus) {
                 inputHapus = document.createElement('input');
@@ -397,32 +367,31 @@
                 form.appendChild(inputHapus);
             }
         }
+        
         tombol.closest('.kriteria-row').remove();
+        
+        if (container) {
+            renumberKriteriaRows(container.id);
+        }
 
-        if (apakahDariModalTambah && idKontainerModalTambah) {
+        if (apakahDariModalTambah) {
             checkMinKriteriaPadaModalTambah();
         }
     }
 
-    // Event listener utama setelah DOM dimuat
     document.addEventListener('DOMContentLoaded', function () {
-        // Untuk Modal Tambah Perhitungan
         const tombolTambahKriteriaDiModalTambah = document.getElementById('tombolTambahKriteriaDiModalTambah');
         if (tombolTambahKriteriaDiModalTambah) {
             tombolTambahKriteriaDiModalTambah.addEventListener('click', function () {
                 tambahBarisKriteria('kriteriaContainerTambahAdmin', true);
             });
-            checkMinKriteriaPadaModalTambah(); // Cek kondisi awal
-        } else {
-            // console.warn("DEBUG JS: Tombol #tombolTambahKriteriaDiModalTambah tidak ditemukan.");
+            renumberKriteriaRows('kriteriaContainerTambahAdmin');
+            checkMinKriteriaPadaModalTambah();
         }
 
-        // Pemanggilan untuk Tambah Kriteria di Modal Edit akan langsung dari atribut onclick di HTML:
-        // onclick="tambahBarisKriteria('kriteriaContainerEdit{{ $perhitungan->id }}', false)"
-
-        // Pemanggilan untuk Hapus Kriteria yang Ada di Modal Edit akan langsung dari atribut onclick di HTML:
-        // onclick="hapusBarisKriteria(this, false, null, {{ $kriteria_item_edit->id }})"
+        document.querySelectorAll('[id^="kriteriaContainerEdit"]').forEach(container => {
+            renumberKriteriaRows(container.id);
+        });
     });
-
 </script>
 @endpush

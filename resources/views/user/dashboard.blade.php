@@ -1,12 +1,14 @@
 @extends('layouts.user')
 
+@section('title', 'Home | Panitia')
+
 @section('content')
 <div class="row">
     <div class="col-md-12">
         <div class="alert alert-primary d-flex align-items-center" role="alert">
             <i class="bi bi-person-circle fs-4 me-2"></i>
             <div>
-                Selamat datang, <strong>{{ Auth::user()->name }}</strong>! Anda login sebagai <strong>User</strong>.
+                Selamat datang, <strong>{{ Auth::user()->name }}</strong>! Anda login sebagai <strong>Panitia</strong>.
             </div>
         </div>
 

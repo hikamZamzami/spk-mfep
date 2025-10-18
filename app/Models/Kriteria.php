@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class Kriteria extends Model
 {
-    protected $fillable = ['perhitungan_id', 'nama', 'bobot'];
+    protected $fillable = ['perhitungan_id', 'nama', 'bobot', 'passing_grade'];
 
     public function perhitungan()
     {

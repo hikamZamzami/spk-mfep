@@ -1,5 +1,7 @@
 @extends('layouts.admin')
 
+@section('title', 'Kelola Pengguna | Admin')
+
 @section('content')
 <div class="d-flex justify-content-between align-items-center mb-3">
     <h4>Manajemen User</h4>
@@ -51,7 +53,13 @@
             <td>{{ $user->name }}</td>
             <td>{{ $user->email }}</td>
             <td>
-                <span class="badge bg-{{ $user->role == 'admin' ? 'primary' : 'secondary' }}">{{ ucfirst($user->role) }}</span>
+                @if($user->role == 'admin')
+                <span class="badge bg-primary">Admin</span>
+            @elseif($user->role == 'user')
+                <span class="badge bg-secondary">Panitia</span>
+            @else
+                <span class="badge bg-info">{{ ucfirst($user->role) }}</span>
+            @endif
             </td>
             <td>
                 <!-- Edit -->
@@ -120,7 +128,7 @@
                                 <label>Role</label>
                                 <select name="role" class="form-select" required>
                                     <option value="admin" {{ $user->role == 'admin' ? 'selected' : '' }}>Admin</option>
-                                    <option value="user" {{ $user->role == 'user' ? 'selected' : '' }}>User</option>
+                                    <option value="user" {{ $user->role == 'user' ? 'selected' : '' }}>Panitia</option>
                                 </select>
                             </div>
                             <div class="mb-2">
@@ -166,7 +174,7 @@
                         <label>Role</label>
                         <select name="role" class="form-select" required>
                             <option value="admin">Admin</option>
-                            <option value="user">User</option>
+                            <option value="user">Panitia</option>
                         </select>
                     </div>
                     <div class="mb-2">

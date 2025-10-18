@@ -1,119 +1,188 @@
-{{-- resources/views/user/perhitungan/_show_content.blade.php --}}
-{{-- Variabel yang digunakan: $perhitungan_modal, $matriks_modal, $hasil_modal --}}
+@php
+    $perhitungan = $hasilData['perhitungan'] ?? null;
+    $matriks = $hasilData['matriksTernormalisasi'] ?? [];
+    $lolos = $hasilData['hasil']['lolos'] ?? [];
+    $tidakLolos = $hasilData['hasil']['tidakLolos'] ?? [];
+    $gugur = $hasilData['hasil']['gugur'] ?? [];
+    $kriteriaList = $perhitungan ? $perhitungan->kriteria->sortBy('id') : collect();
+@endphp
 
-<p><strong>Deskripsi:</strong> {{ $perhitungan_modal->deskripsi }}</p>
-<p><strong>Kuota Lolos: {{ $perhitungan_modal->kuota }} Alternatif Teratas</strong></p>
-<p><strong>Diisi Oleh:</strong> {{ $perhitungan_modal->filler->name ?? 'N/A' }}</p>
-<p><strong>Waktu Pengisian:</strong> {{ $perhitungan_modal->updated_at->format('d M Y, H:i T') }}</p>
-<hr>
+@if (!$perhitungan || !$perhitungan->is_completed)
+    <div class="alert alert-warning text-center">Perhitungan ini belum selesai diproses atau data tidak valid.</div>
+@else
+    {{-- INFORMASI UMUM --}}
+    <p><strong>Deskripsi:</strong> {{ $perhitungan->deskripsi }}</p>
+    <p><strong>Diisi Oleh:</strong> {{ $perhitungan->filler->name ?? '-' }} pada {{ $perhitungan->updated_at->setTimezone('Asia/Jakarta')->locale('id_ID')->isoFormat('D MMMM YYYY, HH:mm') }} WIB</p>
+    <hr>
 
-<h5 class="mt-3">1. Data Awal (Nilai Mentah)</h5>
-<div class="table-responsive">
-    <table class="table table-bordered table-sm text-center">
-        <thead class="table-light">
-            <tr>
-                <th class="align-middle text-start">Alternatif</th>
-                @foreach($perhitungan_modal->kriteria as $kriteria_item) {{-- Ganti nama variabel loop kriteria --}}
-                    <th>{{ $kriteria_item->nama }} (Bobot: {{ $kriteria_item->bobot }})</th>
-                @endforeach
-            </tr>
-        </thead>
-        <tbody>
-            @foreach($perhitungan_modal->alternatif as $alternatif_item) {{-- Ganti nama variabel loop alternatif --}}
-            <tr>
-                <td class="text-start"><strong>{{ $alternatif_item->nama }}</strong></td>
-                @foreach($alternatif_item->kriteria as $k_pivot) {{-- Ganti nama variabel loop kriteria pivot --}}
-                    <td>{{ $k_pivot->pivot->nilai }}</td>
-                @endforeach
-            </tr>
-            @endforeach
-        </tbody>
-    </table>
-</div>
+    {{-- TAHAP 1: DATA MENTAH --}}
+    <h5 class="mt-4">1. Data Awal (Nilai Mentah)</h5>
+    <div class="table-responsive">
+        <table class="table table-bordered table-sm text-center">
+            <thead class="table-light">
+                <tr>
+                    <th class="align-middle" style="width: 5%;">No.</th>
+                    <th class="align-middle text-start">Nama Santri</th>
+                    @foreach($kriteriaList as $kriteria)
+                        <th>{{ $kriteria->nama }} <br><small class="text-muted">(Bobot: {{ $kriteria->bobot }})</small></th>
+                    @endforeach
+                </tr>
+            </thead>
+            <tbody>
+                @forelse($perhitungan->alternatif as $index => $alternatif)
+                <tr>
+                    <td>{{ $index + 1 }}</td>
+                    <td class="text-start"><strong>{{ $alternatif->nama }}</strong></td>
+                    @foreach($kriteriaList as $kriteria)
+                        <td>{{ $alternatif->kriteria->find($kriteria->id)->pivot->nilai ?? '-' }}</td>
+                    @endforeach
+                </tr>
+                @empty
+                <tr>
+                    <td colspan="{{ $kriteriaList->count() + 2 }}" class="text-center">Tidak ada data santri.</td>
+                </tr>
+                @endforelse
+            </tbody>
+        </table>
+    </div>
 
-<h5 class="mt-3">2. Matriks Evaluasi Faktor (Nilai<sub>ij</sub> * Bobot Ternormalisasi<sub>j</sub>)</h5>
-<div class="table-responsive">
-    <table class="table table-bordered table-sm text-center">
-        <thead class="table-light">
-            <tr>
-                <th class="align-middle text-start">Alternatif</th>
-                @foreach($perhitungan_modal->kriteria as $kriteria_item)
-                    <th>{{ $kriteria_item->nama }}</th>
-                @endforeach
-            </tr>
-        </thead>
-        <tbody>
-            @forelse($perhitungan_modal->alternatif as $alternatif_item)
-                @if(isset($matriks_modal[$alternatif_item->id]))
-                    <tr>
-                        <td class="text-start"><strong>{{ $alternatif_item->nama }}</strong></td>
-                        @foreach($perhitungan_modal->kriteria as $kriteria_item)
-                            <td>{{ number_format($matriks_modal[$alternatif_item->id][$kriteria_item->id] ?? 0, 4) }}</td>
-                        @endforeach
-                    </tr>
-                @endif
-            @empty
-            <tr>
-                <td colspan="{{ $perhitungan_modal->kriteria->count() + 1 }}" class="text-center">Tidak ada data alternatif.</td>
-            </tr>
-            @endforelse
-        </tbody>
-    </table>
-</div>
-
-<h5 class="mt-3">3. Hasil Akhir, Perangkingan, dan Status Kelulusan</h5>
-<div class="table-responsive">
-    <table class="table table-hover table-sm">
-        <thead class="table-dark">
-            <tr>
-                <th style="width: 10%;" class="text-center">Peringkat</th>
-                <th class="text-start">Nama Alternatif</th>
-                <th style="width: 20%;" class="text-center">Nilai Total MFEP</th>
-                <th style="width: 20%;" class="text-center">Status Kelulusan</th>
-            </tr>
-        </thead>
-        <tbody>
-            @forelse($hasil_modal as $index => $hasil_item) {{-- Ganti nama variabel loop hasil --}}
-            <tr class="{{ $hasil_item['status_kelulusan'] == 'Lolos' ? 'table-success' : ($hasil_item['status_kelulusan'] == 'Tidak Lolos' ? 'table-danger' : '') }}">
-                <td class="fs-6 text-center"><strong>{{ $index + 1 }}</strong></td>
-                <td class="fs-6 text-start"><strong>{{ $hasil_item['nama'] }}</strong></td>
-                <td class="fs-6 text-center"><strong>{{ number_format($hasil_item['nilai_total'], 4) }}</strong></td>
-                <td class="fs-6 text-center">
-                    @if($hasil_item['status_kelulusan'] == 'Lolos')
-                        <span class="badge bg-success">Lolos</span>
-                    @elseif($hasil_item['status_kelulusan'] == 'Tidak Lolos')
-                        <span class="badge bg-danger">Tidak Lolos</span>
-                    @else
-                        <span class="badge bg-secondary">Belum Diproses</span>
+    {{-- TAHAP 2: MATRIKS EVALUASI FAKTOR --}}
+    <h5 class="mt-4">2. Matriks Evaluasi Faktor <br><small class="fw-normal">(Nilai Mentah &times; Bobot Ternormalisasi)</small></h5>
+    <div class="table-responsive">
+        <table class="table table-bordered table-sm text-center">
+            <thead class="table-light">
+                <tr>
+                    <th class="align-middle" style="width: 5%;">No.</th>
+                    <th class="align-middle text-start">Nama Santri</th>
+                    @foreach($kriteriaList as $kriteria)
+                        <th>{{ $kriteria->nama }}</th>
+                    @endforeach
+                </tr>
+            </thead>
+            <tbody>
+                @php $matrixCounter = 1; @endphp
+                @foreach($perhitungan->alternatif as $alternatif)
+                    @if($alternatif->status_kelulusan != 'Gugur')
+                        <tr>
+                            <td>{{ $matrixCounter++ }}</td>
+                            <td class="text-start"><strong>{{ $alternatif->nama }}</strong></td>
+                            @foreach($kriteriaList as $kriteria)
+                                <td>{{ number_format($matriks[$alternatif->id][$kriteria->id] ?? 0, 4) }}</td>
+                            @endforeach
+                        </tr>
                     @endif
-                </td>
-            </tr>
-            @empty
-            <tr>
-                <td colspan="4" class="text-center">Tidak ada data hasil akhir.</td>
-            </tr>
-            @endforelse
-        </tbody>
-    </table>
-</div>
+                @endforeach
+            </tbody>
+        </table>
+        <small class="text-muted">*Hanya santri yang tidak gugur yang masuk dalam proses matriks ini.</small>
+    </div>
 
-@if(!empty($hasil_modal))
-    <div class="alert alert-info fs-6 mt-3" role="alert">
-        <h6 class="alert-heading"><i class="bi bi-info-circle-fill"></i> Kesimpulan Kelulusan</h6>
-        <p class="mb-1">Berdasarkan perhitungan MFEP dengan kuota <strong>{{ $perhitungan_modal->kuota }}</strong> alternatif teratas:</p>
-        <hr class="my-2">
-        <strong>Alternatif yang Lolos:</strong>
-        <ul class="mb-0 ps-3">
-            @php $adaYangLolosModal = false; @endphp
-            @foreach($hasil_modal as $hasil_item)
-                @if($hasil_item['status_kelulusan'] == 'Lolos')
-                    <li>{{ $hasil_item['nama'] }} (Nilai Akhir: {{ number_format($hasil_item['nilai_total'], 4) }})</li>
-                    @php $adaYangLolosModal = true; @endphp
-                @endif
-            @endforeach
-            @if(!$adaYangLolosModal)
-                <li>Tidak ada alternatif yang memenuhi kuota lolos.</li>
+    {{-- TAHAP 3: HASIL AKHIR --}}
+    <h5 class="mt-4">3. Hasil Akhir dan Status Kelulusan</h5>
+    
+    {{-- Sub-bagian Lolos --}}
+    <div class="mb-4">
+        <h6 class="text-success fw-bold"><i class="bi bi-check-circle-fill"></i> Santri Lolos Seleksi (Kuota: {{ $perhitungan->kuota }})</h6>
+        @if(empty($lolos))
+            <p class="text-muted">Tidak ada santri yang lolos.</p>
+        @else
+            <div class="table-responsive">
+                <table class="table table-sm table-hover">
+                    <thead class="table-light">
+                        <tr class="text-center">
+                            <th>Peringkat</th>
+                            <th class="text-start">Nama Santri</th>
+                            <th>Nilai Akhir</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach($lolos as $index => $santri)
+                        <tr class="table-success">
+                            <td class="text-center fw-bold">{{ $index + 1 }}</td>
+                            <td class="text-start">{{ $santri['nama'] }}</td>
+                            <td class="text-center fw-bold">{{ number_format($santri['nilai_total'], 4) }}</td>
+                        </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+
+            @if(count($lolos) > $perhitungan->kuota)
+                <div class="alert alert-light border-info mt-2" role="alert">
+                    <small>
+                        <i class="bi bi-info-circle-fill text-info"></i>
+                        <strong>Catatan:</strong> Jumlah santri yang lolos ({{ count($lolos) }}) melebihi kuota ({{ $perhitungan->kuota }}). Hal ini terjadi karena terdapat santri dengan nilai yang sama persis pada peringkat terakhir, sehingga semua yang memiliki nilai sama tersebut diloloskan.
+                    </small>
+                </div>
             @endif
-        </ul>
+        @endif
+    </div>
+    
+    {{-- Sub-bagian Tidak Lolos --}}
+    <div class="mb-4">
+        <h6 class="text-warning fw-bold"><i class="bi bi-x-circle-fill"></i> Santri Tidak Lolos (Di Luar Kuota)</h6>
+        @if(empty($tidakLolos))
+             <p class="text-muted">Tidak ada santri dalam kategori ini.</p>
+        @else
+             <div class="table-responsive">
+                <table class="table table-sm table-hover">
+                     <thead class="table-light">
+                        <tr class="text-center">
+                            <th>Peringkat</th>
+                            <th class="text-start">Nama Santri</th>
+                            <th>Nilai Akhir</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach($tidakLolos as $index => $santri)
+                        <tr>
+                            <td class="text-center">{{ count($lolos) + $index + 1 }}</td>
+                            <td class="text-start">{{ $santri['nama'] }}</td>
+                            <td class="text-center">{{ number_format($santri['nilai_total'], 4) }}</td>
+                        </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        @endif
+    </div>
+
+    {{-- Sub-bagian Gugur --}}
+    <div>
+        <h6 class="text-danger fw-bold"><i class="bi bi-exclamation-triangle-fill"></i> Santri Gugur (Tidak Memenuhi Passing Grade)</h6>
+        @if(empty($gugur))
+            <p class="text-muted">Tidak ada santri yang gugur.</p>
+        @else
+            <div class="table-responsive">
+                <table class="table table-sm table-bordered">
+                     <thead class="table-light text-center">
+                        <tr>
+                            <th class="align-middle" style="width: 5%;">No.</th>
+                            <th class="align-middle text-start">Nama Santri</th>
+                            @foreach ($kriteriaList as $kriteria)
+                                <th class="align-middle">{{ $kriteria->nama }} <br><small class="text-muted">(PG: {{ $kriteria->passing_grade }})</small></th>
+                            @endforeach
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach($gugur as $index => $santri)
+                            <tr>
+                                <td class="text-center">{{ $index + 1 }}</td>
+                                <td class="text-start">{{ $santri['nama'] }}</td>
+                                @foreach ($kriteriaList as $kriteria)
+                                    @php
+                                        $nilai = $santri['nilai_mentah'][$kriteria->id] ?? 0;
+                                        $isGagal = $nilai < $kriteria->passing_grade;
+                                    @endphp
+                                    <td class="text-center {{ $isGagal ? 'text-danger fw-bold table-danger' : '' }}" title="{{ $isGagal ? 'Nilai di bawah Passing Grade' : '' }}">
+                                        {{ $nilai }}
+                                    </td>
+                                @endforeach
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        @endif
     </div>
 @endif
